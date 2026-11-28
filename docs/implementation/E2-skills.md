@@ -6,9 +6,9 @@ Cœur Skills : création d'une Skill et de son brouillon, fichiers adressés par
 publication immuable, lecture des versions, manifeste canonique, comparaison et historique des
 versions, API REST.
 
-Tâches couvertes : E2-01 → E2-08, E2-11, E2-12 et E2-14 (ETag/If-Match). L'export/import
-(E2-09/E2-10), la recherche (E2-13), l'UI (E2-15/E2-16) et le scan de secrets E2-03 restent
-à livrer.
+Tâches couvertes : E2-01 → E2-09, E2-11, E2-12 et E2-14 (ETag/If-Match). L'import
+(E2-10), la recherche (E2-13), l'UI (E2-15/E2-16) et le scan de secrets E2-03 restent à
+livrer.
 
 ## Règles de sécurité et d'accès
 
@@ -98,6 +98,21 @@ d'une version antérieure :
   restent `published` et lisibles ;
 - l'action est auditée (`skill.rollback`) ; une Skill archivée refuse le rollback (`409`).
 
+## Export d'une version
+
+`GET /api/v1/skills/{slug}/versions/{semver}/export?format=tar.gz|zip` produit une archive
+reproductible d'une version publiée :
+
+- le manifeste canonique est ajouté en premier sous `manifest.json` ; les fichiers suivent
+  par chemin trié, avec leurs modes préservés (`0755` pour un script exécutable) ;
+- `tar.gz` est le format par défaut (`tgz` est un alias) ; `zip` est également accepté ;
+- les horodatages sont figés (epoch pour tar, `1980-01-01` pour zip) afin qu'un même contenu
+  produise toujours les mêmes octets ;
+- l'empreinte `SHA-256` du manifeste est recalculée et comparée à celle stockée avant toute
+  émission ; un blob absent ou corrompu lève une erreur d'intégrité (`500`) ;
+- la réponse porte `Content-Disposition: attachment` et l'en-tête `X-Manifest-SHA256` ;
+- le chemin `manifest.json` est réservé et rejeté dans les fichiers d'une Skill.
+
 ## Comparaison de versions
 
 `GET /api/v1/skills/{slug}/diff?from={semver}&to={semver}` compare deux versions publiées
@@ -127,17 +142,18 @@ visibles par le principal :
 
 ## Limites connues
 
-- Le scan de secrets, l'export/import, la recherche, l'UI et MCP restent hors de ce lot.
+- Le scan de secrets, l'import, la recherche, l'UI et MCP restent hors de ce lot.
 - L'historique recalcule les statistiques à chaque appel ; une pagination ou un cache pourra
   être ajouté si les historiques deviennent volumineux.
 
 ## Vérifications
 
-- `uv run pytest -m "not integration" -q` : 146 tests, couverture 86,13 %.
+- `uv run pytest -m "not integration" -q` : 151 tests, couverture 85,89 %.
 - `uv run ruff check .` et `uv run ruff format --check .` : verts.
 - `uv run pyright` : 0 erreur.
 - `uv run lint-imports` : 6 contrats conservés.
-- `frontend/openapi.json` : 21 chemins, dont les 11 routes Skills, avec les schémas de
-  dépendances, de transition et de rollback ; snapshot et types régénérés.
+- `frontend/openapi.json` : 22 chemins, dont les 12 routes Skills, avec les schémas de
+  dépendances, de transition, de rollback et la route d'export ; snapshot et types
+  régénérés.
 - `pnpm run typecheck`, `pnpm test`, `pnpm run build` : verts.
-- Tests d'intégration Skills : 4 tests verts sur PostgreSQL réel (Docker local).
+- Tests d'intégration Skills : 5 tests verts sur PostgreSQL réel (Docker local).

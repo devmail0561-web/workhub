@@ -33,6 +33,7 @@ MAX_CHANGELOG_LENGTH = 10_000
 MAX_DIFF_CHARS = 200_000
 MAX_DEPENDENCIES = 50
 MAX_CONSTRAINT_LENGTH = 200
+RESERVED_FILE_PATHS = frozenset({"manifest.json"})
 
 SKILL_STATUSES = frozenset({"draft", "review", "published", "deprecated", "archived"})
 SKILL_TRANSITIONS: dict[str, frozenset[str]] = {
@@ -366,6 +367,8 @@ def validate_files(files: tuple[SkillFile, ...], *, slug: str) -> tuple[SkillFil
         normalized_mode = validate_mode(file.mode)
         if normalized_path in seen:
             raise ValidationError(f"Chemin dupliqué : {normalized_path}")
+        if normalized_path in RESERVED_FILE_PATHS:
+            raise ValidationError(f"Chemin réservé : {normalized_path}")
         seen.add(normalized_path)
         if file.size > MAX_FILE_BYTES:
             raise ValidationError(

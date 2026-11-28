@@ -615,6 +615,26 @@ async def get_version(
     return VersionDetailResponse.from_view(await service.get_version(principal, slug, semver))
 
 
+@router.get("/{slug}/versions/{semver}/export", response_class=Response)
+async def export_version(
+    slug: str,
+    semver: str,
+    principal: Annotated[Principal, Depends(current_principal)],
+    service: Annotated[SkillService, Depends(get_skill_service)],
+    fmt: Annotated[str, Query(alias="format")] = "tar.gz",
+) -> Response:
+    """Exporte une version publiée en archive tar.gz ou zip."""
+    archive = await service.export_version(principal, slug, semver, fmt=fmt)
+    return Response(
+        content=archive.content,
+        media_type=archive.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{archive.filename}"',
+            "X-Manifest-SHA256": archive.manifest_sha256.hex(),
+        },
+    )
+
+
 @router.get("/{slug}/diff", response_model=VersionDiffResponse)
 async def diff_versions(
     slug: str,

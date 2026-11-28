@@ -24,6 +24,7 @@ from workhub.skills.application.views import (
     CreatedSkillView,
     DraftFileView,
     DraftView,
+    ExportArchiveView,
     FileDiffView,
     ResolvedDependencyView,
     SkillView,
@@ -32,6 +33,11 @@ from workhub.skills.application.views import (
     VersionHistoryView,
     VersionLogEntryView,
     VersionView,
+)
+from workhub.skills.domain.archive import (
+    build_export_archive,
+    export_media_type,
+    normalize_export_format,
 )
 from workhub.skills.domain.skill import (
     MAX_FILE_BYTES,
@@ -553,6 +559,33 @@ class SkillService:
         )
 
     @require_scope("skills:read")
+    async def export_version(
+        self,
+        principal: Principal,
+        slug: str,
+        semver: str,
+        *,
+        fmt: str = "tar.gz",
+    ) -> ExportArchiveView:
+        """Exporte une version publiée en archive vérifiée."""
+        skill = await self._visible_skill(principal, slug)
+        version = await self._find_version(skill.id, semver)
+        normalized_format = normalize_export_format(fmt)
+        if manifest_sha256(version.manifest) != version.manifest_sha256:
+            raise RuntimeError("Empreinte du manifeste invalide")
+        files = await self._version_files(version)
+        return ExportArchiveView(
+            filename=f"{skill.slug}-{version.semver}.{normalized_format}",
+            media_type=export_media_type(normalized_format),
+            content=build_export_archive(
+                files=files,
+                manifest=version.manifest,
+                fmt=normalized_format,
+            ),
+            manifest_sha256=version.manifest_sha256,
+        )
+
+    @require_scope("skills:read")
     async def diff(
         self,
         principal: Principal,
@@ -746,7 +779,10 @@ class SkillService:
             content = await self._skills.read_blob(stored.sha256)
             if content is None:
                 raise RuntimeError(f"Blob introuvable : {stored.path}")
-            files.append(SkillFile(path=stored.path, content=content, mode=stored.mode))
+            file = SkillFile(path=stored.path, content=content, mode=stored.mode)
+            if file.sha256 != stored.sha256:
+                raise RuntimeError(f"Blob corrompu : {stored.path}")
+            files.append(file)
         result = tuple(files)
         if cache is not None:
             cache[version.id] = result

@@ -186,3 +186,13 @@ class VersionHistoryView:
     slug: str
     head: str | None
     versions: tuple[VersionLogEntryView, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExportArchiveView:
+    """Archive binaire d'une version publiée."""
+
+    filename: str
+    media_type: str
+    content: bytes
+    manifest_sha256: bytes

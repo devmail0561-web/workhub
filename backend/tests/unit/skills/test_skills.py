@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import base64
+import io
+import tarfile
+import zipfile
 from collections.abc import AsyncIterator
 from typing import cast
 from uuid import uuid4
@@ -189,6 +192,14 @@ def test_file_and_frontmatter_validation_rejects_unsafe_input() -> None:
         validate_files(
             (SkillFile(path="SKILL.md", content=b"---\nname: demo\n---\n"),),
             slug="demo",
+        )
+    with pytest.raises(ValidationError):
+        validate_files(
+            (
+                SkillFile(path="SKILL.md", content=SKILL_MD),
+                SkillFile(path="manifest.json", content=b"{}"),
+            ),
+            slug="demo-skill",
         )
 
 
@@ -699,6 +710,45 @@ async def test_rollback_is_refused_on_archived_skill() -> None:
         )
 
 
+async def test_export_version_returns_verified_archives() -> None:
+    service, repository, _ = build_service()
+    principal = make_principal()
+    await create_demo(service, principal)
+    await service.put_file(
+        principal,
+        "demo-skill",
+        path="scripts/run.sh",
+        content=b"#!/bin/sh\necho ok\n",
+        mode="0755",
+        expected_lock_version=0,
+    )
+    await service.publish(principal, "demo-skill", semver="1.0.0", changelog="v1")
+
+    archive = await service.export_version(principal, "demo-skill", "1.0.0")
+    assert archive.filename == "demo-skill-1.0.0.tar.gz"
+    assert archive.media_type == "application/gzip"
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as tar:
+        assert tar.getnames() == ["manifest.json", "SKILL.md", "scripts/run.sh"]
+        assert tar.getmember("scripts/run.sh").mode == 0o755
+
+    zipped = await service.export_version(principal, "demo-skill", "1.0.0", fmt="zip")
+    assert zipped.filename == "demo-skill-1.0.0.zip"
+    assert zipped.media_type == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(zipped.content)) as archive_file:
+        assert archive_file.namelist() == ["manifest.json", "SKILL.md", "scripts/run.sh"]
+
+    with pytest.raises(ValidationError):
+        await service.export_version(principal, "demo-skill", "1.0.0", fmt="rar")
+    with pytest.raises(NotFoundError):
+        await service.export_version(principal, "demo-skill", "9.9.9")
+
+    version = next(iter(repository.versions.values()))
+    stored = repository.version_files[version.id][0]
+    repository.blobs[stored.sha256] = b"tampered"
+    with pytest.raises(RuntimeError, match="corrompu"):
+        await service.export_version(principal, "demo-skill", "1.0.0")
+
+
 async def test_create_rejects_duplicates_and_invalid_files() -> None:
     service, _, _ = build_service()
     principal = make_principal()
@@ -1065,6 +1115,26 @@ async def test_rest_skills_flow() -> None:
             assert published.status_code == 200
             assert published.json()["semver"] == "1.0.0"
             assert published.json()["origin_kind"] == "app"
+
+            exported = await client.get(
+                "/api/v1/skills/demo-skill/versions/1.0.0/export",
+                params={"format": "zip"},
+            )
+            assert exported.status_code == 200
+            assert exported.headers["content-type"] == "application/zip"
+            assert (
+                exported.headers["content-disposition"]
+                == 'attachment; filename="demo-skill-1.0.0.zip"'
+            )
+            assert len(exported.headers["x-manifest-sha256"]) == 64
+            with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+                assert archive.namelist() == ["manifest.json", "SKILL.md", "notes.txt"]
+
+            invalid_export = await client.get(
+                "/api/v1/skills/demo-skill/versions/1.0.0/export",
+                params={"format": "rar"},
+            )
+            assert invalid_export.status_code == 422
 
             stale = await client.post(
                 "/api/v1/skills/demo-skill/publish",

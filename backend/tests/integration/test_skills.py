@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import io
+import json
+import tarfile
+import zipfile
 from uuid import uuid4
 
 import pytest
@@ -255,3 +259,42 @@ async def test_rollback_restores_old_content_and_draft(session: AsyncSession) ->
     draft = await skills.get_draft(owner, slug)
     assert [file.path for file in draft.files] == ["SKILL.md"]
     assert draft.lock_version == 4
+
+
+async def test_export_reads_verified_blobs_and_manifest(session: AsyncSession) -> None:
+    owner = await _admin(session)
+    slug = f"export-{uuid4().hex[:8]}"
+    content = f"---\nname: {slug}\ndescription: Skill {slug}\n---\n".encode()
+    skills = _skill_service(session)
+    await skills.create(
+        owner,
+        slug=slug,
+        domain="security",
+        files=(SkillFile(path="SKILL.md", content=content),),
+    )
+    await skills.put_file(
+        owner,
+        slug,
+        path="scripts/run.sh",
+        content=b"#!/bin/sh\necho ok\n",
+        mode="0755",
+        expected_lock_version=0,
+    )
+    published = await skills.publish(owner, slug, semver="1.0.0", changelog="v1")
+
+    exported = await skills.export_version(owner, slug, "1.0.0", fmt="tgz")
+    assert exported.filename == f"{slug}-1.0.0.tar.gz"
+    assert exported.manifest_sha256 == published.manifest_sha256
+    with tarfile.open(fileobj=io.BytesIO(exported.content), mode="r:gz") as archive:
+        assert archive.getnames() == ["manifest.json", "SKILL.md", "scripts/run.sh"]
+        assert archive.getmember("scripts/run.sh").mode == 0o755
+        manifest_file = archive.extractfile("manifest.json")
+        assert manifest_file is not None
+        manifest = json.loads(manifest_file.read())
+    assert manifest["slug"] == slug
+    assert manifest["semver"] == "1.0.0"
+
+    zipped = await skills.export_version(owner, slug, "1.0.0", fmt="zip")
+    assert zipped.media_type == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(zipped.content)) as archive:
+        assert archive.namelist() == ["manifest.json", "SKILL.md", "scripts/run.sh"]

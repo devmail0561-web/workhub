@@ -65,6 +65,10 @@ développement : la version `0.1.0` correspond à l'amorçage, sans release publ
   version antérieure sous un nouveau SemVer (strictement supérieur), avec nouveau parent,
   requirements et dépendances restaurés, brouillon remis à l'identique et historique
   intact.
+- **Export d'une version (E2-09)** :
+  `GET /api/v1/skills/{slug}/versions/{semver}/export?format=tar.gz|zip` produit une archive
+  reproductible (`manifest.json` en tête, fichiers triés, modes et horodatages figés), vérifie
+  l'empreinte du manifeste et des blobs avant émission et expose `X-Manifest-SHA256`.
 - **Durcissement base de données** : rôles `workhub_owner` (migrations) et `workhub_app`
   (runtime, sans DDL ni `TRUNCATE`), scripts `deploy/postgres/bootstrap.sh` et
   `permissions.sh`, services Compose `db-bootstrap` et `db-grants`.
